@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-20
+
 ### Added
 
 - `JusticaClient`, a client of the open data API of the Portuguese justice
@@ -30,4 +32,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `justica` command line (`datasets`, `shortcuts`, `info`, `data`,
   `to-file`, with `--language en`).
 
-[Unreleased]: https://github.com/hmorao95/justica-client/commits/main
+[Unreleased]: https://github.com/hmorao95/justica-client/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hmorao95/justica-client/releases/tag/v0.1.0

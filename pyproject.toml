@@ -30,6 +30,7 @@ dependencies = [
 [project.urls]
 Homepage = "https://github.com/hmorao95/justica-client"
 Repository = "https://github.com/hmorao95/justica-client"
+Documentation = "https://hmorao95.github.io/justica-client/"
 Changelog = "https://github.com/hmorao95/justica-client/blob/main/CHANGELOG.md"
 Issues = "https://github.com/hmorao95/justica-client/issues"
 "Data source" = "https://apiestatisticas.justica.gov.pt/swagger"

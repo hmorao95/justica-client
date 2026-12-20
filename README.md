@@ -51,10 +51,13 @@ No API key required. The data are under CC BY 4.0: see
 Python 3.12 or newer is required.
 
 ```bash
-uv add git+https://github.com/hmorao95/justica-client
+uv add justica-client
 # or
-pip install git+https://github.com/hmorao95/justica-client
+pip install justica-client
 ```
+
+The development version installs from GitHub:
+`pip install git+https://github.com/hmorao95/justica-client`.
 
 Try it: insolvencies declared each year since 2015, then the cases that came
 into the first instance courts last year, in English.
@@ -67,7 +70,7 @@ justica --language en data court-cases --filters "Quarter=Total;ProceduralArea=T
 For `as_polars=True`, install the `polars` extra:
 
 ```bash
-pip install "justica-client[polars] @ git+https://github.com/hmorao95/justica-client"
+pip install "justica-client[polars]"
 ```
 
 ## Usage
@@ -260,8 +263,8 @@ throttle, the retries and the cache.
 
 ## Documentation
 
-The full documentation (this guide and the API reference) is built with
-Sphinx from `docs/`:
+The full documentation (this guide and the API reference) is at
+<https://hmorao95.github.io/justica-client/>. It is built with Sphinx from `docs/`:
 
 ```bash
 uv run --group docs sphinx-build docs docs/_build/html
