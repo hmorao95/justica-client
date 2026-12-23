@@ -21,8 +21,10 @@ if TYPE_CHECKING:
 
 __all__ = ["DatasetInfo", "dataset_id_of"]
 
-# A section heading of a catalogue description, as in "### Dimensões:".
-_HEADING = re.compile(r"^###\s*(.+?)\s*:?\s*$", re.MULTILINE)
+# A section heading of a catalogue description, as in "### Dimensões:". The
+# spaces and the colon are trimmed in ``_sections``: matching them here would
+# take cubic time on a heading with a long run of spaces.
+_HEADING = re.compile(r"^###(.+)$", re.MULTILINE)
 
 # Section headings, Portuguese and English, to the attribute they fill.
 _SECTIONS = {
@@ -73,7 +75,7 @@ def _sections(text: str) -> dict[str, str]:
     if parts[0].strip():
         found["description"] = parts[0].strip()
     for heading, body in zip(parts[1::2], parts[2::2], strict=True):
-        name = _SECTIONS.get(heading.strip().lower())
+        name = _SECTIONS.get(heading.strip().removesuffix(":").rstrip().lower())
         if name and body.strip():
             found[name] = body.strip()
     return found

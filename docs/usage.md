@@ -102,6 +102,10 @@ The format follows the extension: `.csv`, `.xlsx`, `.parquet` or `.json`.
 Since the API always sends the whole table, writing the file again brings it
 up to date.
 
+Text is written as the server sends it. A spreadsheet reads a CSV cell that
+starts with `=`, `+`, `-` or `@` as a formula, so a label could run as one:
+to open the data in Excel, write `.xlsx`, where text stays text.
+
 ## Cache
 
 Answers can be kept on disk for six hours: `JusticaClient(cache_dir="cache")`,
