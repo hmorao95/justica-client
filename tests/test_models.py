@@ -24,6 +24,16 @@ def test_sections():
     assert _sections("Plain text") == {"description": "Plain text"}
     text = "Intro\n### Dimensões:\nAno\n### Outra:\nx\n### Métricas\n\n"
     assert _sections(text) == {"description": "Intro", "dimensions": "Ano"}
+    assert _sections("###Notes :  \r\nx") == {"notes": "x"}
+
+
+def test_sections_long_heading():
+    """A heading with a very long run of spaces is read in linear time.
+
+    A pattern that backtracks over the spaces would not finish here.
+    """
+    text = "### Notes" + " " * 200_000 + "x\nbody\n### Metrics:\nCases"
+    assert _sections(text) == {"metrics": "Cases"}
 
 
 def test_from_json_portuguese():

@@ -175,6 +175,10 @@ The format follows the extension: `.csv`, `.xlsx`, `.parquet` or `.json`.
 Since the API always sends the whole table, writing the file again brings it
 up to date.
 
+Text is written as the server sends it. A spreadsheet reads a CSV cell that
+starts with `=`, `+`, `-` or `@` as a formula, so a label could run as one:
+to open the data in Excel, write `.xlsx`, where text stays text.
+
 ## Cache
 
 Answers can be kept on disk for six hours: `JusticaClient(cache_dir="cache")`,
@@ -267,7 +271,7 @@ The full documentation (this guide and the API reference) is at
 <https://hmorao95.github.io/justica-client/>. It is built with Sphinx from `docs/`:
 
 ```bash
-uv run --group docs sphinx-build docs docs/_build/html
+uv run --isolated --python 3.13 --group docs sphinx-build docs docs/_build/html
 ```
 
 ## Development
