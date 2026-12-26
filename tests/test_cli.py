@@ -32,6 +32,30 @@ def test_filters_parsing():
         _filters("Trimestre")
 
 
+@pytest.mark.parametrize("command", [["data"], ["to-file", "a.csv"]])
+def test_column_given_twice_exits_1(capsys, command):
+    """A column given twice is told, with the way to write several values."""
+    with pytest.raises(SystemExit) as info:
+        main([*command, QUARTERLY, "--filters", "Ano=2023; Trimestre=Total; Ano =2024"])
+    assert info.value.code == 1
+    assert "gives Ano twice; write its values as Ano=a|b." in capsys.readouterr().err
+
+
+@responses.activate
+def test_several_values():
+    """``column=a|b`` keeps the rows of both values."""
+    add_table(QUARTERLY, quarterly_rows())
+    out = main(
+        [
+            "data",
+            QUARTERLY,
+            "--filters",
+            "Ano=2023|2024;Trimestre=Total;TipoPessoa=Total",
+        ]
+    )
+    assert out.splitlines()[1:] == ["2024,Total,Total,31", "2023,Total,Total,30"]
+
+
 def test_shortcuts():
     """``shortcuts`` lists the short names as CSV."""
     out = main(["shortcuts"])

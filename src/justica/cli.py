@@ -72,7 +72,7 @@ def _filters(value: Any) -> dict[str, Any] | None:
         Column name to a value or a list of values, or ``None`` for no filter.
 
     Raises:
-        ValueError: If a text part has no ``=``.
+        ValueError: If a text part has no ``=``, or a column is given twice.
     """
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
@@ -86,8 +86,12 @@ def _filters(value: Any) -> dict[str, Any] | None:
         if not sep or not key.strip():
             msg = f"--filters must look like 'column=value1|value2;other=value', got {value!r}."
             raise ValueError(msg)
+        name = key.strip()
+        if name in filters:
+            msg = f"--filters gives {name} twice; write its values as {name}=a|b."
+            raise ValueError(msg)
         items = [v.strip() for v in values.split("|")]
-        filters[key.strip()] = items[0] if len(items) == 1 else items
+        filters[name] = items[0] if len(items) == 1 else items
     return filters or None
 
 
