@@ -10,6 +10,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Require wrapkit 0.11 (`wrapkit>=0.11,<0.12`).
+- `filters`: `None` and other missing values keep the rows without a value in
+  the column, such as the withheld counts. They matched nothing before.
+- `filters`: a warning, one per call, names the values that no row of the
+  table holds, such as a misspelt label. A dict, or a list inside a list, as
+  the values of a column is a `ValueError`.
+- `to_file` and `justica to-file` raise a `ValueError` (exit status 1) when the
+  selection has no rows although the file exists, and leave the file as it
+  was. A file that is itself such an empty table is written again, so a year
+  not published yet can be asked for until it is. The same holds for a table
+  that the API sends without records.
+
+### Fixed
+
+- A filter given as an array (the result of `frame[col].unique()`), a range, a
+  pandas column or index, a frozenset, the keys of a dict or a generator was
+  compared as one text and matched no row, without a word; `to_file` then
+  replaced an earlier file with a header. Any collection is now read like a
+  list, and an empty one is a `ValueError`.
+- A filter on a whole value of a decimal measure (`{"Taxa": 1}` or `"1"`)
+  matched no row, since the table holds 1.0. Years and measures are now
+  compared as numbers, so a year held as a float (`2024.0`) is found too.
+- `--filters "Ano=2023;Ano=2024"` kept 2024 only, without a word. A column
+  given twice is now an error that shows the form for several values,
+  `Ano=2023|2024`.
+- `start` and `end` refused a year taken from a table, such as
+  `frame["Ano"].max()` or a year held as a float. A missing value is still
+  refused.
+- On Windows (Python 3.12.4 or later), only its owner and the administrators
+  could open a file written by `to_file`, whatever the rights of its folder.
+  It now has those of the folder. Where the folder takes no new files,
+  `to_file` went on without end; it now raises `PermissionError` at once.
+- The commands `datasets`, `shortcuts` and `data` printed an empty line after
+  the CSV.
+
+**Files to fetch again**
+
+These faults were there from the first version. Files written without filters
+hold the right rows. Run the same call or command again for the files below;
+it now finds the rows, or says which value or column to correct:
+
+- a file with column names and no rows. Its filter was an array or another
+  collection that was read as one text, a whole value of a decimal measure, or
+  a label that is not in the table;
+- a file whose filter listed several values, if one of them does not occur in
+  its column: a whole value of a decimal measure (`["0.5", "1"]` kept the rows
+  with 0.5 only) or a misspelt label;
+- a file, or redirected output, of a command that gave a column twice in
+  `--filters`: the column holds the last value only;
+- on Windows, a file that other users of a shared folder cannot open.
 
 ## [0.1.0] - 2026-12-20
 

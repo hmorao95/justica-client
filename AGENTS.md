@@ -47,9 +47,11 @@ from PyPI (`wrapkit>=0.11,<0.12` in `pyproject.toml`): the client base class
 runner (`wrapkit.cli.run`) with `as_text`, `literal_keeping_codes` and
 `set_parse_fns`, the disk cache, retries, the throttle and the User-Agent,
 polars conversion and every file write (`wrapkit.io.write_frame`; write
-files only through it). Fix shared bugs there, release it to PyPI, then
-raise the bound here. These stay here: the API's address and request rate,
-the catalogue reading, the shortcuts, the column typing and the filters.
+files only through it, by way of `_write` in `client.py`, which gives the
+file the access rights of its folder on Windows). Fix shared bugs there,
+release it to PyPI, then raise the bound here. These stay here: the API's
+address and request rate, the catalogue reading, the shortcuts, the column
+typing and the filters.
 
 ## Setup
 
@@ -210,8 +212,10 @@ Portuguese table once, a few English ones).
   numbers and missing marks make a number column (`Int64` if all whole,
   else `float64`); a leading zero keeps a code as text. Keep the API's
   column names and order; do not rename, reshape or drop `Total` rows.
-- **Filters**: applied locally on trimmed text; `start` and `end` are years
-  on `Ano` or `Year`.
+- **Filters**: applied locally, on trimmed text for labels and on numbers for
+  number columns. Any collection counts as several values and an empty one is
+  an error; one warning per call names the values that are not in the table.
+  `start` and `end` are years on `Ano` or `Year`.
 - **Cache**: off by default (`cache_dir=None`). A caller opts in with a folder
   or wrapkit's `DEFAULT_CACHE_DIR` (`~/.cache/justica`); six-hour TTL. Keep
   the default off.
