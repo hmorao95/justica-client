@@ -20,6 +20,7 @@ import shutil
 import unicodedata
 from collections.abc import Mapping
 from contextlib import suppress
+from numbers import Integral
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -149,7 +150,8 @@ def _year_bound(value: object, name: str) -> int:
     """Read a ``start`` or ``end`` bound: a year.
 
     Args:
-        value: A year as an ``int`` or text (``2020``).
+        value: A year as text or a whole number (``2020``), also one taken
+            from a table: a numpy integer, or a float such as ``2020.0``.
         name: The argument's name, for the message.
 
     Returns:
@@ -158,8 +160,11 @@ def _year_bound(value: object, name: str) -> int:
     Raises:
         ValueError: If it is not a four-digit year.
     """
-    if isinstance(value, int) and not isinstance(value, bool):
-        text = str(value)
+    # numpy registers its integers as numbers.Integral; its float64 is a float.
+    if (isinstance(value, Integral) and not isinstance(value, bool)) or (
+        isinstance(value, float) and value.is_integer()
+    ):
+        text = str(int(value))
     elif isinstance(value, str):
         text = value.strip()
     else:
@@ -547,7 +552,7 @@ class JusticaClient(BaseClient):
                 keeps the rows without a value. A warning names the values
                 that are nowhere in the table.
             start: The first year kept (``2020``), on the ``Ano`` (``Year``)
-                column.
+                column; ``frame["Ano"].max()`` can be passed as it is.
             end: The last year kept.
             language: ``pt`` (default) for Portuguese column names and labels,
                 or ``en`` for English.

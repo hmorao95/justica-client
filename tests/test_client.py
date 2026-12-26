@@ -50,11 +50,15 @@ def test_language():
 
 
 def test_year_bound():
-    """A bound is a four-digit year, as an int or text."""
+    """A bound is a four-digit year, as a whole number or text."""
     assert _year_bound(2020, "start") == 2020
     assert _year_bound(" 2021 ", "end") == 2021
-    for bad in ("2020-Q1", "20", True, 2020.0):
-        with pytest.raises(ValueError, match="must be a year"):
+    for year in (np.int64(2020), np.int32(2020), 2020.0, np.float64(2020)):
+        assert _year_bound(year, "start") == 2020
+    wrong = ("2020-Q1", "20", True, np.True_, 2020.5, 20.0, 20201)
+    missing = (pd.NA, np.nan, pd.NaT, float("inf"))
+    for bad in (*wrong, *missing):
+        with pytest.raises(ValueError, match="start must be a year such as 2020"):
             _year_bound(bad, "start")
 
 
@@ -367,6 +371,23 @@ def test_records_year_bounds(client):
     frame = client.records(QUARTERLY, end="2023", language="en")
     assert set(frame["Year"]) == {2023}
     assert "NumberCases" in frame.columns
+
+
+@responses.activate
+def test_records_year_bounds_from_a_table(client):
+    """The first or last year of a table can be passed on as it is."""
+    add_table(QUARTERLY, quarterly_rows())
+    years = client.records(QUARTERLY)["Ano"]
+    add_table(QUARTERLY, quarterly_rows())
+    latest = client.records(QUARTERLY, start=years.max(), end=years.max())
+    assert latest["Ano"].tolist() == [2024] * 6
+    add_table(QUARTERLY, quarterly_rows())
+    first = client.records(QUARTERLY, end=years.astype("float64").min())
+    assert first["Ano"].tolist() == [2023] * 6
+    # The largest of no years is missing: that is no wish for every year.
+    add_table(QUARTERLY, quarterly_rows())
+    with pytest.raises(ValueError, match=r"start must be a year.*NA"):
+        client.records(QUARTERLY, start=years[years > 2030].max())
 
 
 @responses.activate
