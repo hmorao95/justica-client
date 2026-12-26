@@ -140,6 +140,22 @@ def test_to_file(tmp_path):
 
 
 @responses.activate
+def test_to_file_without_rows_exits_1(tmp_path, capsys):
+    """A misspelt label is named, and the earlier file stays as it was."""
+    add_table(ANNUAL, annual_rows())
+    path = tmp_path / "acts.csv"
+    main(["to-file", str(path), ANNUAL])
+    before = path.read_bytes()
+    with pytest.raises(SystemExit) as info:
+        main(["to-file", str(path), ANNUAL, "--filters", "TipoActoN1=Descricoes"])
+    assert info.value.code == 1
+    told = capsys.readouterr().err
+    assert f"{ANNUAL} has no row with TipoActoN1=Descricoes." in told
+    assert f"The selection has no rows, so {path} was left as it was" in told
+    assert path.read_bytes() == before
+
+
+@responses.activate
 def test_unknown_dataset_exits_1(capsys):
     """An expected error prints a message and exits 1."""
     add_table(ANNUAL, "Not found", status=404, content_type="text/plain")
