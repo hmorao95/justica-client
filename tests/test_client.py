@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+
+import numpy as np
 import pandas as pd
+import polars as pl
 import pytest
 import responses
 
@@ -199,6 +203,101 @@ def test_records_bad_filters(client):
     add_table(QUARTERLY, quarterly_rows())
     with pytest.raises(ValueError, match="has no values"):
         client.records(QUARTERLY, {"Ano": []})
+
+
+YEARS = pd.Series([2023, 2024])
+
+
+@pytest.mark.parametrize(
+    "years",
+    [
+        (2023, 2024),
+        np.array([2023, 2024]),
+        range(2023, 2025),
+        YEARS,
+        YEARS.astype("Int64").unique(),
+        pd.Index([2023, 2024]),
+        YEARS.value_counts().index,
+        frozenset({2023, 2024}),
+        {2023: "a", 2024: "b"}.keys(),
+        (year for year in (2023, 2024)),
+        pl.Series([2023, 2024]),
+    ],
+    ids=lambda v: type(v).__name__,
+)
+@responses.activate
+def test_records_filter_takes_any_collection(client, caplog, years):
+    """Any collection of values selects like a list of them."""
+    rows = quarterly_rows()
+    add_table(QUARTERLY, [*rows, rows[0] | {"Ano": 2022}])
+    frame = client.records(QUARTERLY, {"Ano": years, "Trimestre": "Total"})
+    assert frame["Ano"].tolist() == [2024, 2024, 2023, 2023]
+    assert not caplog.records
+
+
+@responses.activate
+def test_records_filter_from_the_column_itself(client, caplog):
+    """The values of a column, a missing one included, select all its rows."""
+    add_table(QUARTERLY, quarterly_rows())
+    whole = client.records(QUARTERLY)
+    for name in ("Trimestre", "NumeroProcessos"):
+        add_table(QUARTERLY, quarterly_rows())
+        again = client.records(QUARTERLY, {name: whole[name].unique()})
+        pd.testing.assert_frame_equal(again, whole)
+    add_table(QUARTERLY, quarterly_rows())
+    withheld = client.records(QUARTERLY, {"NumeroProcessos": None})
+    assert withheld["NumeroProcessos"].isna().tolist() == [True, True]
+    assert not caplog.records
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        (np.array([]), "has no values"),
+        (pd.Series([], dtype="Int64"), "has no values"),
+        (iter(()), "has no values"),
+        ({2023: "a"}, "one value or a list of values"),
+        ([[2023, 2024]], "one value or a list of values"),
+        (np.array(2023), "one value or a list of values"),
+    ],
+)
+@responses.activate
+def test_records_filter_without_usable_values(client, values, message):
+    """An empty collection, a dict or a list of lists is a ValueError."""
+    add_table(QUARTERLY, quarterly_rows())
+    with pytest.raises(ValueError, match=message):
+        client.records(QUARTERLY, {"Ano": values})
+
+
+@responses.activate
+def test_records_names_filter_values_not_in_the_table(client, caplog):
+    """One warning names the values that no row of the table has, and only those."""
+    add_table(QUARTERLY, quarterly_rows())
+    filters = {"Trimestre": ["Totl", "Total", "Totl"], "Ano": [2023, 2031, None]}
+    assert len(client.records(QUARTERLY, filters)) == 2
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert f"{QUARTERLY} has no row with Trimestre=Totl; Ano=2031; Ano=None." in (
+        record.getMessage()
+    )
+
+
+@responses.activate
+def test_records_shortens_a_long_warning(client, caplog):
+    """The warning names ten values and counts the others."""
+    add_table(QUARTERLY, quarterly_rows())
+    assert client.records(QUARTERLY, {"Ano": range(3000, 3012)}).empty
+    (record,) = caplog.records
+    assert "Ano=3000; " in record.getMessage()
+    assert "; Ano=3009 and 2 more." in record.getMessage()
+
+
+@responses.activate
+def test_records_values_that_never_meet_are_no_mistake(client, caplog):
+    """Values that exist, but not in one row, give no rows and no warning."""
+    add_table(ANNUAL, annual_rows())
+    assert client.records(ANNUAL, {"Ano": 2024, "NumeroActos": 100}).empty
+    assert not caplog.records
 
 
 @responses.activate

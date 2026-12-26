@@ -15,7 +15,17 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Unpack, overload, override
+from collections.abc import Mapping
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Literal,
+    Unpack,
+    cast,
+    overload,
+    override,
+)
 
 import pandas as pd
 from wrapkit.client import BaseClient
@@ -34,7 +44,7 @@ from justica.exceptions import (
 from justica.models import DatasetInfo
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable
     from pathlib import Path
 
     import polars as pl
@@ -90,6 +100,9 @@ _MISSING = frozenset({"..", ""})
 # A number as the API writes one: no thousands separator, a point for
 # decimals, no leading zero (so a code such as "01" stays text).
 _NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?")
+
+# How many values that are not in the table a warning names.
+_NAMED = 10
 
 # A year bound.
 _YEAR = re.compile(r"\d{4}")
@@ -214,32 +227,63 @@ def _table(rows: object, dataset_id: str) -> pd.DataFrame:
     )
 
 
-def _kept(frame: pd.DataFrame, name: str, values: object) -> pd.Series:
+def _values(name: str, given: object) -> list[Any]:
+    """Return the values of a filter as a list.
+
+    Args:
+        name: The column filtered on, for the message.
+        given: One value, or any collection of them: a list, a set, a range,
+            an array, a pandas column, an iterator.
+
+    Returns:
+        The values, one or more.
+
+    Raises:
+        ValueError: If the collection is empty, or holds something other than
+            single values (a dict counts as such).
+    """
+    several = pd.api.types.is_list_like(given) and not isinstance(given, Mapping)
+    values = list(cast("Iterable[Any]", given)) if several else [given]
+    if not values:
+        msg = f"The filter on {name!r} has no values."
+        raise ValueError(msg)
+    if not all(pd.api.types.is_scalar(v) for v in values):
+        msg = f"The filter on {name!r} must be one value or a list of values, got {given!r}."
+        raise ValueError(msg)
+    return values
+
+
+def _kept(frame: pd.DataFrame, name: str, given: object) -> tuple[pd.Series, list[str]]:
     """Return the rows whose column ``name`` holds one of some values.
 
     Args:
         frame: The table.
         name: A column of it.
-        values: One value, or a list, tuple or set of them, compared as
-            trimmed text (``2024`` matches the year 2024).
+        given: One value, or a collection of them (see :func:`_values`),
+            compared as trimmed text (``2024`` matches the year 2024). A
+            missing value matches the empty cells.
 
     Returns:
-        A boolean mask.
+        A boolean mask, and the values that no row of the table holds.
 
     Raises:
-        ValueError: If the column is missing or the list is empty.
+        ValueError: If the column is missing or the values cannot be used.
     """
     if name not in frame.columns:
         columns = ", ".join(map(str, frame.columns))
         msg = f"No column {name!r} to filter on; the columns are: {columns}."
         raise ValueError(msg)
-    items = list(values) if isinstance(values, (list, tuple, set)) else [values]
-    if not items:
-        msg = f"The filter on {name!r} has no values."
-        raise ValueError(msg)
-    wanted = {str(v).strip() for v in items}
-    texts = frame[name].astype("string").str.strip()
-    return texts.isin(wanted).fillna(value=False).astype(bool)
+    values = _values(name, given)
+    cells = frame[name].astype("string").str.strip()
+    # None stands for a missing value, in the filter and in the table.
+    keys = [None if pd.isna(v) else str(v).strip() for v in values]
+    empty = cells.isna()
+    held: set[object] = set(cells[~empty])
+    mask = cells.isin(held.intersection(keys)) | (empty & (None in keys))
+    if empty.any():
+        held.add(None)
+    absent = [str(v) for v, key in zip(values, keys, strict=True) if key not in held]
+    return mask.fillna(value=False).astype(bool), absent
 
 
 class JusticaClient(BaseClient):
@@ -469,10 +513,14 @@ class JusticaClient(BaseClient):
 
         Args:
             dataset: A dataset id or short name.
-            filters: Column name to the value, or list of values, to keep:
+            filters: Column name to the value, or values, to keep:
                 ``{"TipoPessoa": "Pessoa singular", "Trimestre": "Total"}``.
-                Values are compared as trimmed text (case and accents
-                count); see a column's values with ``frame[col].unique()``.
+                Any collection counts as several values: a list, a range, an
+                array, a pandas column. Values are compared as trimmed text
+                (case and accents count); see a column's values with
+                ``frame[col].unique()``. ``None`` keeps the rows without a
+                value. A warning names the values that are nowhere in the
+                table.
             start: The first year kept (``2020``), on the ``Ano`` (``Year``)
                 column.
             end: The last year kept.
@@ -498,8 +546,20 @@ class JusticaClient(BaseClient):
         lang = _language(language)
         frame = self._fetch(dataset_id, lang)
         mask = pd.Series(data=True, index=frame.index)
+        unknown: dict[str, None] = {}  # A dict keeps the order, each name once.
         for name, values in (filters or {}).items():
-            mask &= _kept(frame, str(name), values)
+            rows, absent = _kept(frame, str(name), values)
+            mask &= rows
+            unknown |= dict.fromkeys(f"{name}={value}" for value in absent)
+        if unknown:
+            more = len(unknown) - _NAMED
+            self.logger.warning(
+                "%s has no row with %s%s. Values are compared whole; case and "
+                "accents count.",
+                dataset_id,
+                "; ".join(list(unknown)[:_NAMED]),
+                f" and {more} more" if more > 0 else "",
+            )
         if start is not None or end is not None:
             year = next((c for c in _YEAR_COLUMNS if c in frame.columns), None)
             if year is None:
