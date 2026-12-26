@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - reads access rights
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -422,6 +425,32 @@ def test_faster_rate_refused():
         JusticaClient(requests_per_second=2.0)
 
 
+# ---------------------------------------------------------------------- #
+# Files
+# ---------------------------------------------------------------------- #
+
+
+def _rights(path, *change):
+    """Return who may do what with a file: icacls on Windows, else its mode."""
+    if os.name != "nt":
+        return path.stat().st_mode
+    tool = Path(os.environ["SYSTEMROOT"]) / "System32" / "icacls.exe"
+    done = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - a fixed program
+        [tool, path.name, *change], cwd=path.parent, capture_output=True, check=True
+    )
+    return done.stdout.removeprefix(path.name.encode()).split()
+
+
+@pytest.fixture
+def folder(tmp_path):
+    """Return an empty folder that others may read, on Windows too."""
+    path = tmp_path / "shared"
+    path.mkdir()
+    if os.name == "nt":  # pytest's own folder is private; S-1-1-0 is Everyone
+        _rights(path, "/grant", "*S-1-1-0:(OI)(CI)(RX)")
+    return path
+
+
 @pytest.mark.parametrize("name", ["a.csv", "a.xlsx", "a.parquet", "a.json"])
 @responses.activate
 def test_to_file(client, tmp_path, name):
@@ -430,3 +459,119 @@ def test_to_file(client, tmp_path, name):
     path = tmp_path / name
     assert client.to_file(path, QUARTERLY, {"TipoPessoa": "Total"}, start=2024) == 3
     assert path.stat().st_size > 0
+
+
+@pytest.mark.parametrize("name", ["a.csv", "a.xlsx", "a.parquet", "a.json"])
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {"filters": {"Trimestre": "Totl"}},
+        {"filters": {"Ano": 2024, "NumeroProcessos": 30}},
+        {"start": 2042},
+    ],
+    ids=["unknown value", "values that never meet", "year out of range"],
+)
+@responses.activate
+def test_to_file_without_rows_keeps_a_good_file(client, folder, name, selection):
+    """A selection without rows does not replace a file that holds some."""
+    add_table(QUARTERLY, quarterly_rows())
+    path = folder / name
+    client.to_file(path, QUARTERLY)
+    before = path.read_bytes()
+    add_table(QUARTERLY, quarterly_rows())
+    with pytest.raises(ValueError, match=r"no rows.*was left as it was"):
+        client.to_file(path, QUARTERLY, **selection)
+    assert path.read_bytes() == before
+    assert list(folder.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("name", ["a.csv", "a.xlsx", "a.parquet", "a.json"])
+@responses.activate
+def test_to_file_without_rows_can_be_repeated(client, folder, name):
+    """Rows not published yet are no error, at the first run or later."""
+    path = folder / name
+    for _ in range(2):
+        add_table(QUARTERLY, quarterly_rows())
+        assert client.to_file(path, QUARTERLY, start=2025) == 0
+    add_table(QUARTERLY, [quarterly_rows()[0] | {"Ano": 2025}])
+    assert client.to_file(path, QUARTERLY, start=2025) == 1
+
+
+@responses.activate
+def test_to_file_empty_table_keeps_a_good_file(client, folder):
+    """An answer without records does not replace a file that holds some."""
+    path = folder / "a.csv"
+    add_table(ANNUAL, annual_rows())
+    client.to_file(path, ANNUAL)
+    before = path.read_bytes()
+    add_table(ANNUAL, [])
+    with pytest.raises(ValueError, match="was left as it was"):
+        client.to_file(path, ANNUAL)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("name", ["a.csv", "a.xlsx", "a.parquet", "a.json"])
+@responses.activate
+def test_to_file_takes_the_rights_of_its_folder(client, folder, name):
+    """A written file is open to the same people as one made in its folder."""
+    plain = folder / "plain.txt"
+    plain.write_text("made here", "utf-8")
+    path = folder / name
+    for _ in range(2):  # a new file, and one that is replaced
+        add_table(ANNUAL, annual_rows())
+        client.to_file(path, ANNUAL)
+        assert _rights(path) == _rights(plain)
+    assert sorted(folder.iterdir()) == [path, plain]
+
+
+@responses.activate
+def test_to_file_where_no_folder_may_be_made(client, folder, monkeypatch):
+    """A folder that refuses new entries is told at once; the old file stays."""
+    path = folder / "a.csv"
+    path.write_text("old", "utf-8")
+    refused = []
+
+    def refuse(self, *args, **options):
+        refused.append(self)
+        raise PermissionError(13, "Access is denied", str(self))
+
+    add_table(ANNUAL, annual_rows())
+    monkeypatch.setattr(Path, "mkdir", refuse)
+    with pytest.raises(PermissionError, match="Access is denied"):
+        client.to_file(path, ANNUAL)
+    assert len(refused) == 1
+    assert path.read_text("utf-8") == "old"
+    assert list(folder.iterdir()) == [path]
+
+
+@responses.activate
+def test_to_file_that_fails_keeps_the_old_file(client, folder, monkeypatch):
+    """A write that fails leaves the old file and nothing beside it."""
+    path = folder / "a.csv"
+    path.write_text("old", "utf-8")
+
+    def full(self, *args, **options):
+        raise OSError(28, "No space left on device")
+
+    add_table(ANNUAL, annual_rows())
+    monkeypatch.setattr(pd.DataFrame, "to_csv", full)
+    with pytest.raises(OSError, match="No space left"):
+        client.to_file(path, ANNUAL)
+    assert path.read_text("utf-8") == "old"
+    assert list(folder.iterdir()) == [path]
+
+
+@pytest.mark.parametrize(
+    ("name", "error", "message"),
+    [
+        ("missing/a.csv", OSError, "non-existent directory: '.*missing'"),
+        ("a.xls", ValueError, r"use a \.xlsx file name"),
+    ],
+)
+@responses.activate
+def test_to_file_refuses_a_bad_name(client, folder, name, error, message):
+    """A missing folder and the old Excel format are refused in plain words."""
+    add_table(ANNUAL, annual_rows())
+    with pytest.raises(error, match=message):
+        client.to_file(folder / name, ANNUAL)
+    assert not list(folder.iterdir())
