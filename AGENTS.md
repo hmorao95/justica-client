@@ -47,11 +47,9 @@ from PyPI (`wrapkit>=0.11,<0.12` in `pyproject.toml`): the client base class
 runner (`wrapkit.cli.run`) with `as_text`, `literal_keeping_codes` and
 `set_parse_fns`, the disk cache, retries, the throttle and the User-Agent,
 polars conversion and every file write (`wrapkit.io.write_frame`; write
-files only through it, by way of `_write` in `client.py`, which gives the
-file the access rights of its folder on Windows). Fix shared bugs there,
-release it to PyPI, then raise the bound here. These stay here: the API's
-address and request rate, the catalogue reading, the shortcuts, the column
-typing and the filters.
+files only through it). Fix shared bugs there, release it to PyPI, then
+raise the bound here. These stay here: the API's address and request rate,
+the catalogue reading, the shortcuts, the column typing and the filters.
 
 ## Setup
 

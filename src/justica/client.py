@@ -13,10 +13,7 @@ values), and filters it locally.
 from __future__ import annotations
 
 import json
-import os
 import re
-import secrets
-import shutil
 import unicodedata
 from collections.abc import Mapping
 from contextlib import suppress
@@ -653,49 +650,20 @@ class JusticaClient(BaseClient):
             The number of rows written.
 
         Raises:
-            ValueError: If no row matches although the file exists and holds
-                something else than an empty table. It is left as it was.
-        """  # ruff: ignore[extraneous-docstring-exception] - raised by _write
+            ValueError: If the selection has no rows and the file exists with
+                some content. It is left as it was.
+        """
         frame = self.records(dataset, filters, **options, as_polars=False)
-        _write(frame, Path(output))
-        return len(frame)
-
-
-def _write(frame: pd.DataFrame, path: Path) -> None:
-    """Write a frame to a file, in place of an earlier one once it is complete.
-
-    The file is copied from the private folder that ``write_frame`` works in:
-    a file moved out of that one could be opened only by its owner on Windows.
-
-    Args:
-        frame: The table.
-        path: The file to write.
-
-    Raises:
-        OSError: If the file's folder does not exist or takes no new files.
-        ValueError: If the frame has no rows and the file holds something else
-            than such a table.
-    """
-    if not path.parent.is_dir():
-        msg = f"Cannot save file into a non-existent directory: '{path.parent}'"
-        raise OSError(msg)
-    folder = path.with_name(f".justica-{secrets.token_hex(8)}")
-    # On Windows the mode 0o700 would make this folder private too.
-    folder.mkdir(mode=0o777 if os.name == "nt" else 0o700)
-    try:
-        whole = write_frame(frame, folder / path.name)
-        # The same table gives the same bytes, so writing no rows again is fine.
-        if frame.empty and path.exists() and path.read_bytes() != whole.read_bytes():
+        path = Path(output)
+        # A zero-byte file, such as a new temporary one, has nothing to lose.
+        if frame.empty and path.is_file() and path.stat().st_size:
             msg = (
                 f"The selection has no rows, so {path} was left as it was; "
                 "delete it to write an empty table."
             )
             raise ValueError(msg)
-        copy = folder / "copy"
-        shutil.copyfile(whole, copy)
-        copy.replace(path)
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        write_frame(frame, path)
+        return len(frame)
 
 
 def _haystack(info: DatasetInfo) -> str:

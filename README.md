@@ -191,8 +191,9 @@ with JusticaClient() as client:
 
 The format follows the extension: `.csv`, `.xlsx`, `.parquet` or `.json`.
 Since the API always sends the whole table, writing the file again brings it
-up to date. A selection without rows does not replace a file that holds some:
-`to_file` raises a `ValueError` and leaves the file as it was.
+up to date. A selection without rows never replaces a file: `to_file` raises a
+`ValueError` and leaves the file as it was. Delete the file to write the empty
+table.
 
 Text is written as the server sends it. A spreadsheet reads a CSV cell that
 starts with `=`, `+`, `-` or `@` as a formula, so a label could run as one:
@@ -250,7 +251,7 @@ WARNING). The command line prints warnings to stderr by default; set
   expected JSON.
 - `ValueError`: a bad argument (an unknown column or an empty list in
   `filters`, a column given twice in `--filters`, a bound that is not a year,
-  an unknown language), or a selection without rows for a file that holds some.
+  an unknown language), or a selection without rows for a file that exists.
 
 The command line prints these as one line and exits with status 1.
 
