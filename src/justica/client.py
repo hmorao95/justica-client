@@ -19,6 +19,7 @@ import secrets
 import shutil
 import unicodedata
 from collections.abc import Mapping
+from contextlib import suppress
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -256,6 +257,22 @@ def _values(name: str, given: object) -> list[Any]:
     return values
 
 
+def _number(value: object) -> float | str:
+    """Read a filter value as a number, to compare it with a number column.
+
+    Args:
+        value: A number, or text as the API writes one (``"1"``, ``"0.5"``).
+
+    Returns:
+        The number, or the value's text if it is not one (``True`` is none).
+    """
+    text = str(value).strip()
+    for kind in (int, float):  # a long code would lose digits as a float
+        with suppress(ValueError):
+            return kind(text)
+    return text
+
+
 def _kept(frame: pd.DataFrame, name: str, given: object) -> tuple[pd.Series, list[str]]:
     """Return the rows whose column ``name`` holds one of some values.
 
@@ -263,8 +280,9 @@ def _kept(frame: pd.DataFrame, name: str, given: object) -> tuple[pd.Series, lis
         frame: The table.
         name: A column of it.
         given: One value, or a collection of them (see :func:`_values`),
-            compared as trimmed text (``2024`` matches the year 2024). A
-            missing value matches the empty cells.
+            compared as numbers in a number column (``"1"`` matches 1.0) and
+            as trimmed text in any other. A missing value matches the empty
+            cells.
 
     Returns:
         A boolean mask, and the values that no row of the table holds.
@@ -277,9 +295,13 @@ def _kept(frame: pd.DataFrame, name: str, given: object) -> tuple[pd.Series, lis
         msg = f"No column {name!r} to filter on; the columns are: {columns}."
         raise ValueError(msg)
     values = _values(name, given)
-    cells = frame[name].astype("string").str.strip()
+    cells = frame[name]
+    number = pd.api.types.is_numeric_dtype(cells.dtype) and cells.dtype != bool
+    if not number:
+        cells = cells.astype("string").str.strip()
+    read = _number if number else lambda v: str(v).strip()
     # None stands for a missing value, in the filter and in the table.
-    keys = [None if pd.isna(v) else str(v).strip() for v in values]
+    keys = [None if pd.isna(v) else read(v) for v in values]
     empty = cells.isna()
     held: set[object] = set(cells[~empty])
     mask = cells.isin(held.intersection(keys)) | (empty & (None in keys))
@@ -519,11 +541,11 @@ class JusticaClient(BaseClient):
             filters: Column name to the value, or values, to keep:
                 ``{"TipoPessoa": "Pessoa singular", "Trimestre": "Total"}``.
                 Any collection counts as several values: a list, a range, an
-                array, a pandas column. Values are compared as trimmed text
-                (case and accents count); see a column's values with
-                ``frame[col].unique()``. ``None`` keeps the rows without a
-                value. A warning names the values that are nowhere in the
-                table.
+                array, a pandas column. Labels are compared as trimmed text
+                (case and accents count), years and measures as numbers; see
+                a column's values with ``frame[col].unique()``. ``None``
+                keeps the rows without a value. A warning names the values
+                that are nowhere in the table.
             start: The first year kept (``2020``), on the ``Ano`` (``Year``)
                 column.
             end: The last year kept.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - reads access rights
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
@@ -301,6 +302,60 @@ def test_records_values_that_never_meet_are_no_mistake(client, caplog):
     add_table(ANNUAL, annual_rows())
     assert client.records(ANNUAL, {"Ano": 2024, "NumeroActos": 100}).empty
     assert not caplog.records
+
+
+@pytest.mark.parametrize(
+    ("value", "years"),
+    [
+        ("1", [2023]),
+        (1, [2023]),
+        (1.0, [2023]),
+        (" 1.0 ", [2023]),
+        (np.float64(1), [2023]),
+        (np.float32(0.5), [2024]),
+        (Decimal("0.50"), [2024]),
+        (["0.5", "1"], [2024, 2023]),
+        ([0.5, None], [2024, 2022]),
+    ],
+)
+@responses.activate
+def test_records_filter_on_a_decimal_measure(client, caplog, value, years):
+    """A measure is compared as a number: 1 finds what the API sent as "1"."""
+    add_table(ANNUAL, annual_rows())
+    assert client.records(ANNUAL, {"Taxa": value})["Ano"].tolist() == years
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("value", [2023.0, np.float64(2023), "2023.0", np.int64(2023)])
+@responses.activate
+def test_records_filter_on_a_year_from_a_table(client, value):
+    """A year held as a float, as beside missing values, is still that year."""
+    add_table(ANNUAL, annual_rows())
+    assert client.records(ANNUAL, {"Ano": [value]})["Ano"].tolist() == [2023]
+
+
+@pytest.mark.parametrize("value", ["0,5", "nan", "x", True, 0.7])
+@responses.activate
+def test_records_filter_with_no_such_number(client, caplog, value):
+    """Text that is no number, or another number, keeps no row and is named."""
+    add_table(ANNUAL, annual_rows())
+    assert client.records(ANNUAL, {"Taxa": value}).empty
+    assert f"has no row with Taxa={value}." in caplog.text
+
+
+@responses.activate
+def test_records_filter_keeps_codes_apart(client, caplog):
+    """1 and 01 stay two codes, and long numbers that differ in the last digit."""
+    add_table(PLACES, places_rows())
+    assert client.records(PLACES, {"Codigo": 12})["Codigo"].tolist() == ["12"]
+    assert not caplog.records
+    add_table(PLACES, places_rows())
+    assert client.records(PLACES, {"Codigo": 1}).empty
+    assert "Codigo=1." in caplog.text
+    long = [{"Id": "12345678901234567"}, {"Id": "12345678901234568"}]
+    add_table("A/B/C", long)
+    kept = client.records("A/B/C", {"Id": ["12345678901234568"]})
+    assert kept["Id"].tolist() == [12345678901234568]
 
 
 @responses.activate
