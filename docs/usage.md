@@ -73,11 +73,29 @@ order (newest first). The column names are the API's: `Ano`, `Trimestre`,
   and quarterly tables add a `Total` "quarter" per year. Filter on them
   (`{"Trimestre": "Total"}`) or drop them before summing. The `Total` of the
   current year adds up only the quarters published so far.
-- **Labels** stay text, trimmed of outer spaces. Filter values are compared
-  with them exactly (case and accents count): look at
-  `frame["TipoPessoa"].unique()` first.
+- **Labels** stay text, trimmed of outer spaces.
 - A nested object (the map position of a court) becomes columns such as
   `Posicao.Lat` and `Posicao.Lng`.
+
+### Filters
+
+`filters` names, for a column, the value or the values to keep:
+`{"Trimestre": "Total", "Ano": [2023, 2024]}`. Any collection counts as
+several values: a list, a range, an array, a pandas column, so part of
+`frame["TipoPessoa"].unique()` can be passed back as it is.
+
+- Labels are compared whole: case and accents count, outer spaces do not.
+  Years and measures are compared as numbers, so `1`, `1.0` and `"1"` are the
+  same. Decimals have a point, as in the API.
+- A warning names the values that are nowhere in the table, such as a
+  misspelt label. The other values still select their rows.
+- `None` (or `NaN`, `<NA>`) keeps the rows without a value in the column.
+- An empty list is a `ValueError`: it does not stand for every row.
+
+`start` and `end` are years, both included. One taken from a table
+(`frame["Ano"].max()`) works too.
+
+### Language
 
 The English tables translate the column names and the labels; on 19
 December 2026 the English insolvency table had a few rows fewer than the
@@ -100,7 +118,9 @@ with JusticaClient() as client:
 
 The format follows the extension: `.csv`, `.xlsx`, `.parquet` or `.json`.
 Since the API always sends the whole table, writing the file again brings it
-up to date.
+up to date. A selection without rows never replaces a file: `to_file` raises a
+`ValueError` and leaves the file as it was. Delete the file to write the empty
+table.
 
 Text is written as the server sends it. A spreadsheet reads a CSV cell that
 starts with `=`, `+`, `-` or `@` as a formula, so a label could run as one:
@@ -130,6 +150,7 @@ justica info insolvencies
 
 # A table to stdout as CSV: filters (column=a|b;other=c) and years
 justica data insolvencies --filters "Trimestre=Total" --start 2020
+justica data insolvencies --filters "Ano=2015|2020;Trimestre=Total"
 justica data Policias/CriminalidadeRegistada/CrimesRegistadosAutoridadesPoliciais --start 2024
 
 # English tables, a file
@@ -155,7 +176,8 @@ WARNING). The command line prints warnings to stderr by default; set
 - `BlockedError`: the API answered with a web page instead of data.
 - `JusticaError`: the base class, also raised for an answer that is not the
   expected JSON.
-- `ValueError`: a bad argument (an unknown column in `filters`, a bound that
-  is not a year, an unknown language).
+- `ValueError`: a bad argument (an unknown column or an empty list in
+  `filters`, a column given twice in `--filters`, a bound that is not a year,
+  an unknown language), or a selection without rows for a file that exists.
 
 The command line prints these as one line and exits with status 1.

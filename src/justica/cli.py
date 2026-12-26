@@ -72,7 +72,7 @@ def _filters(value: Any) -> dict[str, Any] | None:
         Column name to a value or a list of values, or ``None`` for no filter.
 
     Raises:
-        ValueError: If a text part has no ``=``.
+        ValueError: If a text part has no ``=``, or a column is given twice.
     """
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
@@ -86,9 +86,25 @@ def _filters(value: Any) -> dict[str, Any] | None:
         if not sep or not key.strip():
             msg = f"--filters must look like 'column=value1|value2;other=value', got {value!r}."
             raise ValueError(msg)
+        name = key.strip()
+        if name in filters:
+            msg = f"--filters gives {name} twice; write its values as {name}=a|b."
+            raise ValueError(msg)
         items = [v.strip() for v in values.split("|")]
-        filters[key.strip()] = items[0] if len(items) == 1 else items
+        filters[name] = items[0] if len(items) == 1 else items
     return filters or None
+
+
+def _csv(frame: pd.DataFrame) -> str:
+    """Write a frame as CSV text without the last line end, which Fire prints.
+
+    Args:
+        frame: The frame.
+
+    Returns:
+        The CSV text.
+    """
+    return frame.to_csv(index=False, lineterminator="\n").removesuffix("\n")
 
 
 class JusticaCLI:
@@ -156,9 +172,7 @@ class JusticaCLI:
             frame = client.datasets(
                 " ".join(str(w) for w in words) or None, language=self._language
             )
-        return frame.drop(
-            columns=["license", "keywords", "description", "notes"]
-        ).to_csv(index=False, lineterminator="\n")
+        return _csv(frame.drop(columns=["license", "keywords", "description", "notes"]))
 
     def shortcuts(self) -> str:  # ruff: ignore[unused-self] - a Fire subcommand
         """List the short names that stand for dataset ids, as CSV.
@@ -170,7 +184,7 @@ class JusticaCLI:
             [(name, s.dataset_id, s.description) for name, s in SHORTCUTS.items()],
             columns=["name", "dataset_id", "description"],
         )
-        return frame.to_csv(index=False, lineterminator="\n")
+        return _csv(frame)
 
     def info(self, dataset: str) -> dict[str, Any]:
         """Describe a dataset.
@@ -226,7 +240,7 @@ class JusticaCLI:
                 end=as_text(end),
                 language=self._language,
             )
-        return frame.to_csv(index=False, lineterminator="\n")
+        return _csv(frame)
 
     def to_file(
         self,

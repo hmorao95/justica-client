@@ -32,6 +32,30 @@ def test_filters_parsing():
         _filters("Trimestre")
 
 
+@pytest.mark.parametrize("command", [["data"], ["to-file", "a.csv"]])
+def test_column_given_twice_exits_1(capsys, command):
+    """A column given twice is told, with the way to write several values."""
+    with pytest.raises(SystemExit) as info:
+        main([*command, QUARTERLY, "--filters", "Ano=2023; Trimestre=Total; Ano =2024"])
+    assert info.value.code == 1
+    assert "gives Ano twice; write its values as Ano=a|b." in capsys.readouterr().err
+
+
+@responses.activate
+def test_several_values():
+    """``column=a|b`` keeps the rows of both values."""
+    add_table(QUARTERLY, quarterly_rows())
+    out = main(
+        [
+            "data",
+            QUARTERLY,
+            "--filters",
+            "Ano=2023|2024;Trimestre=Total;TipoPessoa=Total",
+        ]
+    )
+    assert out.splitlines()[1:] == ["2024,Total,Total,31", "2023,Total,Total,30"]
+
+
 def test_shortcuts():
     """``shortcuts`` lists the short names as CSV."""
     out = main(["shortcuts"])
@@ -77,7 +101,7 @@ def test_data():
             "2024",
         ]
     )
-    assert out == "Ano,Trimestre,TipoPessoa,NumeroProcessos\n2024,Total,Total,31\n"
+    assert out == "Ano,Trimestre,TipoPessoa,NumeroProcessos\n2024,Total,Total,31"
 
 
 @responses.activate
@@ -87,7 +111,22 @@ def test_data_dict_filter():
     out = main(
         ["data", QUARTERLY, "--filters", "{Trimestre: Total, TipoPessoa: Total}"]
     )
-    assert out.count("\n") == 3
+    assert out.count("\n") == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["datasets"], ["shortcuts"], ["data", ANNUAL], ["data", ANNUAL, "--end", "2000"]],
+)
+@responses.activate
+def test_no_empty_line_after_the_csv(capsys, command):
+    """The printed CSV ends with its last row, or its header."""
+    add_catalogue()
+    add_table(ANNUAL, annual_rows())
+    main(command)
+    printed = capsys.readouterr().out
+    assert printed.endswith("\n")
+    assert "" not in printed.splitlines()
 
 
 @responses.activate
@@ -98,6 +137,22 @@ def test_to_file(tmp_path):
     out = main(["to-file", str(path), ANNUAL, "--end", "2023"])
     assert out == f"Wrote 2 rows to {path}"
     assert path.read_text("utf-8").startswith("Ano,TipoActoN1,NumeroActos,Taxa")
+
+
+@responses.activate
+def test_to_file_without_rows_exits_1(tmp_path, capsys):
+    """A misspelt label is named, and the earlier file stays as it was."""
+    add_table(ANNUAL, annual_rows())
+    path = tmp_path / "acts.csv"
+    main(["to-file", str(path), ANNUAL])
+    before = path.read_bytes()
+    with pytest.raises(SystemExit) as info:
+        main(["to-file", str(path), ANNUAL, "--filters", "TipoActoN1=Descricoes"])
+    assert info.value.code == 1
+    told = capsys.readouterr().err
+    assert f"{ANNUAL} has no row with TipoActoN1=Descricoes." in told
+    assert f"The selection has no rows, so {path} was left as it was" in told
+    assert path.read_bytes() == before
 
 
 @responses.activate

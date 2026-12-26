@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+from decimal import Decimal
+
+import numpy as np
 import pandas as pd
+import polars as pl
 import pytest
 import responses
 
@@ -42,11 +47,15 @@ def test_language():
 
 
 def test_year_bound():
-    """A bound is a four-digit year, as an int or text."""
+    """A bound is a four-digit year, as a whole number or text."""
     assert _year_bound(2020, "start") == 2020
     assert _year_bound(" 2021 ", "end") == 2021
-    for bad in ("2020-Q1", "20", True, 2020.0):
-        with pytest.raises(ValueError, match="must be a year"):
+    for year in (np.int64(2020), np.int32(2020), 2020.0, np.float64(2020)):
+        assert _year_bound(year, "start") == 2020
+    wrong = ("2020-Q1", "20", True, np.True_, 2020.5, 20.0, 20201)
+    missing = (pd.NA, np.nan, pd.NaT, float("inf"))
+    for bad in (*wrong, *missing):
+        with pytest.raises(ValueError, match="start must be a year such as 2020"):
             _year_bound(bad, "start")
 
 
@@ -201,6 +210,155 @@ def test_records_bad_filters(client):
         client.records(QUARTERLY, {"Ano": []})
 
 
+YEARS = pd.Series([2023, 2024])
+
+
+@pytest.mark.parametrize(
+    "years",
+    [
+        (2023, 2024),
+        np.array([2023, 2024]),
+        range(2023, 2025),
+        YEARS,
+        YEARS.astype("Int64").unique(),
+        pd.Index([2023, 2024]),
+        YEARS.value_counts().index,
+        frozenset({2023, 2024}),
+        {2023: "a", 2024: "b"}.keys(),
+        (year for year in (2023, 2024)),
+        pl.Series([2023, 2024]),
+    ],
+    ids=lambda v: type(v).__name__,
+)
+@responses.activate
+def test_records_filter_takes_any_collection(client, caplog, years):
+    """Any collection of values selects like a list of them."""
+    rows = quarterly_rows()
+    add_table(QUARTERLY, [*rows, rows[0] | {"Ano": 2022}])
+    frame = client.records(QUARTERLY, {"Ano": years, "Trimestre": "Total"})
+    assert frame["Ano"].tolist() == [2024, 2024, 2023, 2023]
+    assert not caplog.records
+
+
+@responses.activate
+def test_records_filter_from_the_column_itself(client, caplog):
+    """The values of a column, a missing one included, select all its rows."""
+    add_table(QUARTERLY, quarterly_rows())
+    whole = client.records(QUARTERLY)
+    for name in ("Trimestre", "NumeroProcessos"):
+        add_table(QUARTERLY, quarterly_rows())
+        again = client.records(QUARTERLY, {name: whole[name].unique()})
+        pd.testing.assert_frame_equal(again, whole)
+    add_table(QUARTERLY, quarterly_rows())
+    withheld = client.records(QUARTERLY, {"NumeroProcessos": None})
+    assert withheld["NumeroProcessos"].isna().tolist() == [True, True]
+    assert not caplog.records
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        (np.array([]), "has no values"),
+        (pd.Series([], dtype="Int64"), "has no values"),
+        (iter(()), "has no values"),
+        ({2023: "a"}, "one value or a list of values"),
+        ([[2023, 2024]], "one value or a list of values"),
+        (np.array(2023), "one value or a list of values"),
+    ],
+)
+@responses.activate
+def test_records_filter_without_usable_values(client, values, message):
+    """An empty collection, a dict or a list of lists is a ValueError."""
+    add_table(QUARTERLY, quarterly_rows())
+    with pytest.raises(ValueError, match=message):
+        client.records(QUARTERLY, {"Ano": values})
+
+
+@responses.activate
+def test_records_names_filter_values_not_in_the_table(client, caplog):
+    """One warning names the values that no row of the table has, and only those."""
+    add_table(QUARTERLY, quarterly_rows())
+    filters = {"Trimestre": ["Totl", "Total", "Totl"], "Ano": [2023, 2031, None]}
+    assert len(client.records(QUARTERLY, filters)) == 2
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert f"{QUARTERLY} has no row with Trimestre=Totl; Ano=2031; Ano=None." in (
+        record.getMessage()
+    )
+
+
+@responses.activate
+def test_records_shortens_a_long_warning(client, caplog):
+    """The warning names ten values and counts the others."""
+    add_table(QUARTERLY, quarterly_rows())
+    assert client.records(QUARTERLY, {"Ano": range(3000, 3012)}).empty
+    (record,) = caplog.records
+    assert "Ano=3000; " in record.getMessage()
+    assert "; Ano=3009 and 2 more." in record.getMessage()
+
+
+@responses.activate
+def test_records_values_that_never_meet_are_no_mistake(client, caplog):
+    """Values that exist, but not in one row, give no rows and no warning."""
+    add_table(ANNUAL, annual_rows())
+    assert client.records(ANNUAL, {"Ano": 2024, "NumeroActos": 100}).empty
+    assert not caplog.records
+
+
+@pytest.mark.parametrize(
+    ("value", "years"),
+    [
+        ("1", [2023]),
+        (1, [2023]),
+        (1.0, [2023]),
+        (" 1.0 ", [2023]),
+        (np.float64(1), [2023]),
+        (np.float32(0.5), [2024]),
+        (Decimal("0.50"), [2024]),
+        (["0.5", "1"], [2024, 2023]),
+        ([0.5, None], [2024, 2022]),
+    ],
+)
+@responses.activate
+def test_records_filter_on_a_decimal_measure(client, caplog, value, years):
+    """A measure is compared as a number: 1 finds what the API sent as "1"."""
+    add_table(ANNUAL, annual_rows())
+    assert client.records(ANNUAL, {"Taxa": value})["Ano"].tolist() == years
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("value", [2023.0, np.float64(2023), "2023.0", np.int64(2023)])
+@responses.activate
+def test_records_filter_on_a_year_from_a_table(client, value):
+    """A year held as a float, as beside missing values, is still that year."""
+    add_table(ANNUAL, annual_rows())
+    assert client.records(ANNUAL, {"Ano": [value]})["Ano"].tolist() == [2023]
+
+
+@pytest.mark.parametrize("value", ["0,5", "nan", "x", True, 0.7])
+@responses.activate
+def test_records_filter_with_no_such_number(client, caplog, value):
+    """Text that is no number, or another number, keeps no row and is named."""
+    add_table(ANNUAL, annual_rows())
+    assert client.records(ANNUAL, {"Taxa": value}).empty
+    assert f"has no row with Taxa={value}." in caplog.text
+
+
+@responses.activate
+def test_records_filter_keeps_codes_apart(client, caplog):
+    """1 and 01 stay two codes, and long numbers that differ in the last digit."""
+    add_table(PLACES, places_rows())
+    assert client.records(PLACES, {"Codigo": 12})["Codigo"].tolist() == ["12"]
+    assert not caplog.records
+    add_table(PLACES, places_rows())
+    assert client.records(PLACES, {"Codigo": 1}).empty
+    assert "Codigo=1." in caplog.text
+    long = [{"Id": "12345678901234567"}, {"Id": "12345678901234568"}]
+    add_table("A/B/C", long)
+    kept = client.records("A/B/C", {"Id": ["12345678901234568"]})
+    assert kept["Id"].tolist() == [12345678901234568]
+
+
 @responses.activate
 def test_records_year_bounds(client):
     """Start and end keep years on the year column, in either language."""
@@ -210,6 +368,23 @@ def test_records_year_bounds(client):
     frame = client.records(QUARTERLY, end="2023", language="en")
     assert set(frame["Year"]) == {2023}
     assert "NumberCases" in frame.columns
+
+
+@responses.activate
+def test_records_year_bounds_from_a_table(client):
+    """The first or last year of a table can be passed on as it is."""
+    add_table(QUARTERLY, quarterly_rows())
+    years = client.records(QUARTERLY)["Ano"]
+    add_table(QUARTERLY, quarterly_rows())
+    latest = client.records(QUARTERLY, start=years.max(), end=years.max())
+    assert latest["Ano"].tolist() == [2024] * 6
+    add_table(QUARTERLY, quarterly_rows())
+    first = client.records(QUARTERLY, end=years.astype("float64").min())
+    assert first["Ano"].tolist() == [2023] * 6
+    # The largest of no years is missing: that is no wish for every year.
+    add_table(QUARTERLY, quarterly_rows())
+    with pytest.raises(ValueError, match=r"start must be a year.*NA"):
+        client.records(QUARTERLY, start=years[years > 2030].max())
 
 
 @responses.activate
@@ -331,3 +506,51 @@ def test_to_file(client, tmp_path, name):
     path = tmp_path / name
     assert client.to_file(path, QUARTERLY, {"TipoPessoa": "Total"}, start=2024) == 3
     assert path.stat().st_size > 0
+
+
+@pytest.mark.parametrize("name", ["a.csv", "a.xlsx", "a.parquet", "a.json"])
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {"filters": {"Trimestre": "Totl"}},
+        {"filters": {"Ano": 2024, "NumeroProcessos": 30}},
+        {"start": 2042},
+        {"start": 2024, "end": 2023},
+    ],
+    ids=["unknown value", "values that never meet", "later year", "start after end"],
+)
+@responses.activate
+def test_to_file_without_rows_keeps_the_file(client, tmp_path, name, selection):
+    """A selection without rows never replaces a file: it is a ValueError."""
+    add_table(QUARTERLY, quarterly_rows())
+    path = tmp_path / name
+    client.to_file(path, QUARTERLY)
+    before = path.read_bytes()
+    add_table(QUARTERLY, quarterly_rows())
+    with pytest.raises(ValueError, match=r"no rows.*was left as it was; delete it"):
+        client.to_file(path, QUARTERLY, **selection)
+    assert path.read_bytes() == before
+
+
+@responses.activate
+def test_to_file_without_rows_where_nothing_is_lost(client, tmp_path):
+    """Without a file, or with one of no bytes, the empty table is written."""
+    (tmp_path / "b.csv").touch()
+    for name in ("a.csv", "b.csv"):
+        add_table(QUARTERLY, quarterly_rows())
+        assert client.to_file(tmp_path / name, QUARTERLY, start=2025) == 0
+        header = "Ano,Trimestre,TipoPessoa,NumeroProcessos\n"
+        assert (tmp_path / name).read_text("utf-8") == header
+
+
+@responses.activate
+def test_to_file_empty_table_keeps_the_file(client, tmp_path):
+    """An answer without records does not replace a file either."""
+    path = tmp_path / "a.csv"
+    add_table(ANNUAL, annual_rows())
+    client.to_file(path, ANNUAL)
+    before = path.read_bytes()
+    add_table(ANNUAL, [])
+    with pytest.raises(ValueError, match="was left as it was"):
+        client.to_file(path, ANNUAL)
+    assert path.read_bytes() == before
