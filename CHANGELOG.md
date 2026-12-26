@@ -16,10 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table holds, such as a misspelt label. A dict, or a list inside a list, as
   the values of a column is a `ValueError`.
 - `to_file` and `justica to-file` raise a `ValueError` (exit status 1) when the
-  selection has no rows although the file exists, and leave the file as it
-  was. A file that is itself such an empty table is written again, so a year
-  not published yet can be asked for until it is. The same holds for a table
-  that the API sends without records.
+  selection has no rows and the file exists, and leave the file as it was. The
+  same holds for a table that the API sends without records. A call for a year
+  not published yet still writes the column names if there is no file; repeated,
+  it is this error until the year has rows.
 
 ### Fixed
 
@@ -37,28 +37,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `start` and `end` refused a year taken from a table, such as
   `frame["Ano"].max()` or a year held as a float. A missing value is still
   refused.
-- On Windows (Python 3.12.4 or later), only its owner and the administrators
-  could open a file written by `to_file`, whatever the rights of its folder.
-  It now has those of the folder. Where the folder takes no new files,
-  `to_file` went on without end; it now raises `PermissionError` at once.
 - The commands `datasets`, `shortcuts` and `data` printed an empty line after
   the CSV.
 
 **Files to fetch again**
 
-These faults were there from the first version. Files written without filters
-hold the right rows. Run the same call or command again for the files below;
-it now finds the rows, or says which value or column to correct:
+These faults were there from the first version. There is no release on PyPI
+yet, so this concerns copies installed from GitHub before this change. Files
+written without filters hold the right rows. Run the same call or command again
+for these files, also those made by redirecting the output of `justica data`; it
+now finds the rows, or names the value or column to correct:
 
 - a file with column names and no rows. Its filter was an array or another
-  collection that was read as one text, a whole value of a decimal measure, or
-  a label that is not in the table;
+  collection that was read as one text, a year held as a float, a whole value
+  of a decimal measure, or a label that is not in the table. If the error is
+  only that the selection has no rows, the file was right;
 - a file whose filter listed several values, if one of them does not occur in
   its column: a whole value of a decimal measure (`["0.5", "1"]` kept the rows
   with 0.5 only) or a misspelt label;
-- a file, or redirected output, of a command that gave a column twice in
-  `--filters`: the column holds the last value only;
-- on Windows, a file that other users of a shared folder cannot open.
+- a file whose filter listed a missing value beside others, such as
+  `list(frame[col].unique())`, if the column has no empty cell: the rows
+  without a value were left out;
+- a file of a command that gave a column twice in `--filters`: the column holds
+  the last value only.
 
 ## [0.1.0] - 2026-12-20
 
