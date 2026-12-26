@@ -101,7 +101,7 @@ def test_data():
             "2024",
         ]
     )
-    assert out == "Ano,Trimestre,TipoPessoa,NumeroProcessos\n2024,Total,Total,31\n"
+    assert out == "Ano,Trimestre,TipoPessoa,NumeroProcessos\n2024,Total,Total,31"
 
 
 @responses.activate
@@ -111,7 +111,22 @@ def test_data_dict_filter():
     out = main(
         ["data", QUARTERLY, "--filters", "{Trimestre: Total, TipoPessoa: Total}"]
     )
-    assert out.count("\n") == 3
+    assert out.count("\n") == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["datasets"], ["shortcuts"], ["data", ANNUAL], ["data", ANNUAL, "--end", "2000"]],
+)
+@responses.activate
+def test_no_empty_line_after_the_csv(capsys, command):
+    """The printed CSV ends with its last row, or its header."""
+    add_catalogue()
+    add_table(ANNUAL, annual_rows())
+    main(command)
+    printed = capsys.readouterr().out
+    assert printed.endswith("\n")
+    assert "" not in printed.splitlines()
 
 
 @responses.activate

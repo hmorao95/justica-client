@@ -95,6 +95,18 @@ def _filters(value: Any) -> dict[str, Any] | None:
     return filters or None
 
 
+def _csv(frame: pd.DataFrame) -> str:
+    """Write a frame as CSV text without the last line end, which Fire prints.
+
+    Args:
+        frame: The frame.
+
+    Returns:
+        The CSV text.
+    """
+    return frame.to_csv(index=False, lineterminator="\n").removesuffix("\n")
+
+
 class JusticaCLI:
     """Query the Portuguese justice statistics (DGPJ open data API)."""
 
@@ -160,9 +172,7 @@ class JusticaCLI:
             frame = client.datasets(
                 " ".join(str(w) for w in words) or None, language=self._language
             )
-        return frame.drop(
-            columns=["license", "keywords", "description", "notes"]
-        ).to_csv(index=False, lineterminator="\n")
+        return _csv(frame.drop(columns=["license", "keywords", "description", "notes"]))
 
     def shortcuts(self) -> str:  # ruff: ignore[unused-self] - a Fire subcommand
         """List the short names that stand for dataset ids, as CSV.
@@ -174,7 +184,7 @@ class JusticaCLI:
             [(name, s.dataset_id, s.description) for name, s in SHORTCUTS.items()],
             columns=["name", "dataset_id", "description"],
         )
-        return frame.to_csv(index=False, lineterminator="\n")
+        return _csv(frame)
 
     def info(self, dataset: str) -> dict[str, Any]:
         """Describe a dataset.
@@ -230,7 +240,7 @@ class JusticaCLI:
                 end=as_text(end),
                 language=self._language,
             )
-        return frame.to_csv(index=False, lineterminator="\n")
+        return _csv(frame)
 
     def to_file(
         self,
